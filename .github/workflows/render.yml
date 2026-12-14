@@ -1,0 +1,56 @@
+name: Render SEREHERTZ
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/render.yml'
+permissions:
+  contents: write
+concurrency:
+  group: serehertz-render
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Install encoder
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-pil
+      - name: Generate original cosmic artwork
+        run: |
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw, ImageFilter
+          import random, math
+          random.seed(432)
+          w,h=1280,720
+          im=Image.new('RGB',(w,h))
+          p=im.load()
+          for y in range(h):
+              for x in range(w):
+                  a=math.exp(-((x-680)**2/280**2+(y-350)**2/120**2))
+                  b=math.exp(-((x-420)**2/390**2+(y-460)**2/180**2))
+                  p[x,y]=(int(4+25*a+9*b),int(7+14*a+19*b),int(18+58*a+39*b))
+          d=ImageDraw.Draw(im)
+          for i in range(1100):
+              x=random.randrange(w); y=random.randrange(h); v=random.randrange(35,170)
+              d.point((x,y),fill=(v,v,min(255,v+25)))
+          im.save('cosmic.png')
+          PY
+      - name: Encode and loop original tones
+        run: |
+          ffmpeg -hide_banner -loglevel error -loop 1 -framerate 2 -i cosmic.png -f lavfi -i "aevalsrc=0.035*sin(2*PI*432*t)+0.025*sin(2*PI*528*t)+0.018*sin(2*PI*741*t):s=44100" -t 60 -c:v libx264 -preset fast -tune stillimage -crf 29 -pix_fmt yuv420p -g 120 -c:a aac -b:a 40k -ac 1 segment.mp4
+          ffmpeg -hide_banner -loglevel error -stream_loop 479 -i segment.mp4 -t 28800 -c copy -movflags +faststart SEREHERTZ_Triple_8h.mp4
+          ffprobe -v error -show_entries format=duration,size -of json SEREHERTZ_Triple_8h.mp4
+          python3 - <<'PY'
+          import json, subprocess, os
+          f='SEREHERTZ_Triple_8h.mp4'
+          p=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json',f]))
+          assert abs(float(p['format']['duration'])-28800)<2
+          assert os.path.getsize(f)<299000000
+          assert {'audio','video'} <= {s['codec_type'] for s in p['streams']}
+          PY
+      - name: Publish verified MP4 asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "render-${GITHUB_RUN_ID}" SEREHERTZ_Triple_8h.mp4 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SEREHERTZ 8-hour original ambient render" --notes "Original synthesized tones and procedural static cosmic artwork."
