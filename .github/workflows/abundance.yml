@@ -1,0 +1,49 @@
+name: Abundance ambient
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/abundance.yml'
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-pil
+      - name: Generate original emerald gold artwork
+        run: |
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          import math, random
+          random.seed(528)
+          im=Image.new('RGB',(1280,720)); p=im.load()
+          for y in range(720):
+              for x in range(1280):
+                  r=math.hypot((x-640)/1.5,y-360)
+                  a=math.exp(-((r-180)/65)**2)
+                  b=math.exp(-(r/300)**2)
+                  p[x,y]=(int(5+95*a+15*b),int(15+65*a+45*b),int(18+15*a+25*b))
+          d=ImageDraw.Draw(im)
+          for i in range(700):
+              x=random.randrange(1280); y=random.randrange(720); v=random.randrange(35,150)
+              d.point((x,y),fill=(v,int(v*.83),int(v*.45)))
+          im.save('art.png')
+          PY
+      - name: Render soft layered tones
+        run: |
+          ffmpeg -v error -loop 1 -framerate 2 -i art.png -f lavfi -i "aevalsrc=0.045*sin(2*PI*432*t)*(0.7+0.3*cos(2*PI*t/20))+0.025*sin(2*PI*528*t)*(0.7+0.3*cos(2*PI*t/30))+0.045*sin(2*PI*108*t)+0.022*sin(2*PI*216*t)+0.012*sin(2*PI*324*t)*(0.7+0.3*cos(2*PI*t/60)):s=44100" -t 120 -c:v libx264 -preset fast -tune stillimage -crf 29 -pix_fmt yuv420p -g 120 -c:a aac -b:a 48k -ac 1 segment.mp4
+          ffmpeg -v error -stream_loop 239 -i segment.mp4 -t 28800 -c copy -movflags +faststart SEREHERTZ_Abundance_8h.mp4
+          python3 - <<'PY'
+          import json, subprocess, os
+          f='SEREHERTZ_Abundance_8h.mp4'
+          p=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json',f]))
+          assert abs(float(p['format']['duration'])-28800)<2
+          assert os.path.getsize(f)<299000000
+          assert {'audio','video'} <= {s['codec_type'] for s in p['streams']}
+          PY
+      - name: Release verified video
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "abundance-${GITHUB_RUN_ID}" SEREHERTZ_Abundance_8h.mp4 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Abundance 8 hours" --notes "Original synthesized ambient tones and procedural artwork."
